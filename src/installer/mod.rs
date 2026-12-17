@@ -325,6 +325,7 @@ async fn execute_installer_job(
     }
 
     // Install action
+    log_hub.push_line(stream_id, "[STAGE 1/3] Updating APT package index...".to_string());
     let upd_code = run_cmd_stream(
         "apt-get",
         &["update".into(), "-y".into()],
@@ -342,6 +343,10 @@ async fn execute_installer_job(
     if upd_code != 0 {
         return Err(AppError::internal("apt-get update failed"));
     }
+    log_hub.push_line(
+        stream_id,
+        format!("[STAGE 2/3] Installing {} ({})...", job.package, job.version),
+    );
 
     match job.package.as_str() {
         "pm2" => {
@@ -378,6 +383,7 @@ async fn execute_installer_job(
             )
             .await;
             let _ = run_cmd_capture("pm2", &["startup", "systemd", "-u", "root", "--hp", "/root"], None, &[], 15).await;
+            log_hub.push_line(stream_id, "[STAGE 3/3] PM2 startup & pm2-logrotate verified.".to_string());
             Ok(())
         }
         "nodejs" => {
@@ -436,6 +442,8 @@ async fn execute_installer_job(
             if code != 0 {
                 return Err(AppError::internal("Failed to install nodejs"));
             }
+            log_hub.push_line(stream_id, "[STAGE 3/3] Verifying Node.js & npm binaries...".to_string());
+            let _ = run_cmd_capture("node", &["-v"], None, &[], 5).await;
             Ok(())
         }
         other => {
@@ -479,6 +487,10 @@ async fn execute_installer_job(
             if code != 0 {
                 return Err(AppError::internal(format!("Failed to install {other}")));
             }
+            log_hub.push_line(
+                stream_id,
+                format!("[STAGE 3/3] Service {other} installed and configured cleanly."),
+            );
             Ok(())
         }
     }

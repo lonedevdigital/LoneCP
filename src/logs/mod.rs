@@ -80,14 +80,14 @@ pub async fn query_logs(
             let pm2_stream = if stream == Some("stderr") { "stderr" } else { "stdout" };
             read_pm2_logs(cfg, app_name, pm2_stream, limit).await?
         }
-        "deploy" => {
+        "deploy" | "installer" => {
             let path_str = target
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| AppError::bad_request("Log file path is required"))?;
             let p = PathBuf::from(path_str);
             let canon_log_dir = std::fs::canonicalize(&cfg.log_dir).unwrap_or_else(|_| cfg.log_dir.clone());
-            let canon_target = std::fs::canonicalize(&p).map_err(|_| AppError::not_found("Deploy log not found"))?;
+            let canon_target = std::fs::canonicalize(&p).map_err(|_| AppError::not_found("Log file not found"))?;
             if !canon_target.starts_with(&canon_log_dir) {
                 return Err(AppError::forbidden("Access denied outside loneCP log directory"));
             }

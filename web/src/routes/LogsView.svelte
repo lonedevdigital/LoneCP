@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api } from '../lib/api/client';
   import Icon from '../lib/components/Icon.svelte';
+  import LogViewer from '../lib/components/LogViewer.svelte';
 
   interface AuditRec {
     id: number;
@@ -14,93 +15,206 @@
     detail: string;
   }
 
-  let source = $state<'audit' | 'system' | 'nginx' | 'pm2' | 'panel'>('audit');
+  interface DomainRec {
+    domain: string;
+  }
+  interface Pm2Proc {
+    name: string;
+  }
+  interface DeployItem {
+    id: number;
+    app_name: string;
+    ref_name: string;
+    status: string;
+    log_path: string;
+    started_at: string;
+  }
+
+  let source = $state<'audit' | 'system' | 'nginx' | 'pm2' | 'deploy' | 'panel'>('audit');
   let target = $state('');
   let stream = $state('access');
   let search = $state('');
+  let levelFilter = $state<'all' | 'error' | 'warn'>('all');
+  let lineCount = $state(300);
+  let liveTail = $state(false);
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  let domains = $state<DomainRec[]>([]);
+  let pm2Procs = $state<Pm2Proc[]>([]);
+  let deploys = $state<DeployItem[]>([]);
 
   let auditRows = $state<AuditRec[]>([]);
   let logLines = $state<string[]>([]);
 
+  async function loadDropdownOptions() {
+    try {
+      const [d, p, dep] = await Promise.all([
+        api<DomainRec[]>('/domains').catch(() => []),
+        api<Pm2Proc[]>('/pm2/processes').catch(() => []),
+        api<DeployItem[]>('/github/deployments').catch(() => []),
+      ]);
+      domains = d;
+      pm2Procs = p;
+      deploys = dep;
+    } catch {
+      // ignore
+    }
+  }
+
   async function fetchLogs() {
     if (source === 'audit') {
-      const q = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+      const q = search.trim() ? `?search=${encodeURIComponent(search.trim())}&limit=${lineCount}` : `?limit=${lineCount}`;
       auditRows = await api<AuditRec[]>(`/audit${q}`);
       return;
     }
-    const params = new URLSearchParams({ source, lines: '300' });
+    if (source === 'pm2' && !target.trim()) {
+      logLines = [];
+      return;
+    }
+    if (source === 'deploy' && !target.trim()) {
+      logLines = [];
+      return;
+    }
+    const params = new URLSearchParams({ source, lines: String(lineCount) });
     if (target.trim()) params.set('target', target.trim());
     if (source === 'nginx' || source === 'pm2') params.set('stream', stream);
-    if (search.trim()) params.set('search', search.trim());
     const res = await api<{ lines: string[] }>(`/logs?${params.toString()}`);
     logLines = res.lines;
   }
 
-  function downloadCurrentLog() {
-    const content =
-      source === 'audit'
-        ? auditRows.map((r) => `[${r.timestamp}] ${r.username}@${r.ip_address} ${r.action} ${r.target} (${r.status}) ${r.detail}`).join('\n')
-        : logLines.join('\n');
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `lonecp-${source}.log`;
-    a.click();
-    URL.revokeObjectURL(url);
+  function switchSource(next: typeof source) {
+    source = next;
+    target = '';
+    if (next === 'pm2') {
+      stream = 'stdout';
+      target = pm2Procs[0]?.name || '';
+    } else if (next === 'nginx') {
+      stream = 'access';
+    } else if (next === 'deploy') {
+      target = deploys[0]?.log_path || '';
+    }
+    fetchLogs();
   }
 
-  onMount(fetchLogs);
+  function toggleLiveTail() {
+    liveTail = !liveTail;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (liveTail) {
+      fetchLogs();
+      pollTimer = setInterval(fetchLogs, 2000);
+    }
+  }
+
+  onMount(() => {
+    loadDropdownOptions();
+    fetchLogs();
+  });
+
+  onDestroy(() => {
+    if (pollTimer) clearInterval(pollTimer);
+  });
 </script>
 
 <div class="space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="text-xl font-semibold tracking-tight">Centralized Logs &amp; Audit Trail</h2>
-      <p class="text-xs text-fg-muted mt-0.5">Unified timestamped logs across Panel Audit, Systemd, Nginx, and PM2</p>
+      <p class="text-xs text-fg-muted mt-0.5">Unified timestamped logs with dropdown target selection, severity filter, and live tail</p>
     </div>
-    <button type="button" onclick={downloadCurrentLog} class="inline-flex items-center gap-1.5 px-3 h-8 rounded-sm border bg-surface-low hover:bg-surface-high text-xs font-medium">
-      <Icon name="download" size={14} /> Download .log
+    <button
+      type="button"
+      onclick={toggleLiveTail}
+      class="inline-flex items-center gap-1.5 px-3 h-8 rounded-sm text-xs font-medium {liveTail ? 'bg-success-container text-success-fg border border-success' : 'border bg-surface-low hover:bg-surface-high'}"
+    >
+      <span class="w-2 h-2 rounded-full {liveTail ? 'bg-success' : 'bg-fg-muted'}"></span>
+      {liveTail ? 'Live Tail (2s) ON' : 'Live Tail OFF'}
     </button>
   </div>
 
   <div class="flex flex-wrap items-center gap-2">
-    {#each [['audit', 'Audit Trail'], ['system', 'System (journalctl)'], ['nginx', 'Nginx Logs'], ['pm2', 'PM2 Logs'], ['panel', 'Panel Log']] as [id, label]}
+    {#each [
+      ['audit', 'Audit Trail'],
+      ['system', 'System (journalctl)'],
+      ['nginx', 'Nginx Logs'],
+      ['pm2', 'PM2 Logs'],
+      ['deploy', 'Deploy Logs'],
+      ['panel', 'Panel Log'],
+    ] as [id, label]}
       <button
         type="button"
-        onclick={() => {
-          source = id as typeof source;
-          stream = id === 'pm2' ? 'stdout' : 'access';
-          fetchLogs();
-        }}
-        class="px-3 py-1.5 rounded-sm text-xs font-medium {source === id ? 'bg-primary-container text-white' : 'border bg-surface-lowest text-fg-muted'}"
+        onclick={() => switchSource(id as typeof source)}
+        class="px-3 py-1.5 rounded-sm text-xs font-medium {source === id ? 'bg-primary-container text-white' : 'border bg-surface-lowest text-fg-muted hover:text-fg'}"
       >
         {label}
       </button>
     {/each}
   </div>
 
+  <!-- Target, Stream, Level & Search Controls -->
   <div class="flex flex-wrap items-center gap-2 rounded border bg-surface-lowest p-3">
-    {#if source !== 'audit' && source !== 'panel'}
-      <input
-        bind:value={target}
-        placeholder={source === 'nginx' ? 'Domain (optional)' : source === 'pm2' ? 'PM2 app name (required)' : 'Unit (e.g. nginx)'}
-        class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs font-mono w-56"
-      />
-    {/if}
-    {#if source === 'nginx'}
-      <select bind:value={stream} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs">
+    {#if source === 'system'}
+      <select bind:value={target} onchange={fetchLogs} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs font-mono">
+        <option value="">All System Units</option>
+        <option value="lonecp">lonecp</option>
+        <option value="nginx">nginx</option>
+        <option value="mariadb">mariadb</option>
+        <option value="postgresql">postgresql</option>
+        <option value="redis-server">redis-server</option>
+        <option value="ufw">ufw</option>
+      </select>
+    {:else if source === 'nginx'}
+      <select bind:value={target} onchange={fetchLogs} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs font-mono">
+        <option value="">Global Nginx</option>
+        {#each domains as d}
+          <option value={d.domain}>{d.domain}</option>
+        {/each}
+      </select>
+      <select bind:value={stream} onchange={fetchLogs} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs">
         <option value="access">Access Log</option>
         <option value="error">Error Log</option>
       </select>
     {:else if source === 'pm2'}
-      <select bind:value={stream} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs">
+      <select bind:value={target} onchange={fetchLogs} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs font-mono">
+        <option value="">-- Select PM2 Process --</option>
+        {#each pm2Procs as p}
+          <option value={p.name}>{p.name}</option>
+        {/each}
+      </select>
+      <select bind:value={stream} onchange={fetchLogs} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs">
         <option value="stdout">Stdout</option>
         <option value="stderr">Stderr (Error)</option>
       </select>
+    {:else if source === 'deploy'}
+      <select bind:value={target} onchange={fetchLogs} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs font-mono max-w-xs">
+        <option value="">-- Select Deployment --</option>
+        {#each deploys as d}
+          <option value={d.log_path}>{d.app_name} · {d.ref_name} ({d.status})</option>
+        {/each}
+      </select>
     {/if}
-    <input bind:value={search} placeholder="Search keyword..." class="flex-1 min-w-[180px] h-8 px-2.5 rounded-xs border bg-surface-low text-xs" />
-    <button type="button" onclick={fetchLogs} class="px-3 h-8 rounded-xs bg-primary-container text-white text-xs font-medium">Load Logs</button>
+
+    {#if source !== 'audit'}
+      <select bind:value={levelFilter} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs">
+        <option value="all">All Levels</option>
+        <option value="warn">Warnings &amp; Errors</option>
+        <option value="error">Errors Only</option>
+      </select>
+    {/if}
+
+    <select bind:value={lineCount} onchange={fetchLogs} class="h-8 px-2.5 rounded-xs border bg-surface-low text-xs font-mono">
+      <option value={100}>100 lines</option>
+      <option value={300}>300 lines</option>
+      <option value={500}>500 lines</option>
+      <option value={1000}>1000 lines</option>
+    </select>
+
+    <input bind:value={search} placeholder="Filter keyword..." class="flex-1 min-w-[160px] h-8 px-2.5 rounded-xs border bg-surface-low text-xs" />
+    <button type="button" onclick={fetchLogs} class="inline-flex items-center gap-1 px-3 h-8 rounded-xs bg-primary-container text-white text-xs font-medium">
+      <Icon name="refresh" size={13} /> Load
+    </button>
   </div>
 
   {#if source === 'audit'}
@@ -117,8 +231,11 @@
           </tr>
         </thead>
         <tbody class="divide-y">
+          {#if auditRows.length === 0}
+            <tr><td colspan="6" class="px-4 py-8 text-center text-fg-muted">No audit entries matched.</td></tr>
+          {/if}
           {#each auditRows as r}
-            <tr>
+            <tr class="hover:bg-surface-low/50">
               <td class="px-3 py-2 font-mono text-[11px] text-fg-muted whitespace-nowrap">{r.timestamp.replace('T', ' ').slice(0, 19)}</td>
               <td class="px-3 py-2 font-mono text-[11px]">{r.username}@{r.ip_address}</td>
               <td class="px-3 py-2 font-mono font-medium">{r.action}</td>
@@ -133,6 +250,13 @@
       </table>
     </div>
   {:else}
-    <pre class="h-[460px] overflow-auto rounded border bg-[#050507] text-[#e4e4e7] p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{logLines.length ? logLines.join('\n') : 'No log lines found.'}</pre>
+    <LogViewer
+      lines={logLines}
+      heightClass="h-[460px]"
+      filename={`lonecp-${source}.log`}
+      searchQuery={search}
+      {levelFilter}
+      emptyText={source === 'pm2' && !target ? 'Select a PM2 process above.' : source === 'deploy' && !target ? 'No deployments recorded yet.' : 'No matching log lines found.'}
+    />
   {/if}
 </div>

@@ -4,6 +4,8 @@
   import { app } from '../lib/stores/app.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import CodeEditor from '../lib/components/CodeEditor.svelte';
+  import LogViewer from '../lib/components/LogViewer.svelte';
+  import FolderPickerModal from '../lib/components/FolderPickerModal.svelte';
 
   interface DomainRec {
     id: number;
@@ -29,6 +31,7 @@
   let fWs = $state(true);
   let fBodyMb = $state(50);
   let fForceHttps = $state(false);
+  let rootPickerOpen = $state(false);
 
   let configDom = $state<DomainRec | null>(null);
   let configText = $state('');
@@ -123,7 +126,7 @@
     logDom = d;
     logStream = kind;
     const res = await api<{ lines: string[] }>(
-      `/logs?source=nginx&target=${encodeURIComponent(d.domain)}&stream=${kind}&lines=250`
+      `/logs?source=nginx&target=${encodeURIComponent(d.domain)}&stream=${kind}&lines=300`
     );
     logLines = res.lines;
   }
@@ -176,9 +179,14 @@
             </td>
             <td class="px-3 py-2.5">
               {#if d.ssl_enabled}
-                <span class="px-2 py-0.5 rounded-full text-[11px] bg-success-container text-success-fg font-medium">
-                  HTTPS {d.force_https ? '(Forced)' : ''}
-                </span>
+                <div class="flex flex-col gap-0.5">
+                  <span class="px-2 py-0.5 rounded-full text-[11px] bg-success-container text-success-fg font-medium w-fit">
+                    HTTPS {d.force_https ? '(Forced)' : ''}
+                  </span>
+                  {#if d.ssl_expires_at}
+                    <span class="text-[10px] font-mono text-fg-muted">Exp: {d.ssl_expires_at.slice(0, 16)}</span>
+                  {/if}
+                </div>
               {:else}
                 <span class="px-2 py-0.5 rounded-full text-[11px] bg-surface-high text-fg-muted">HTTP Only</span>
               {/if}
@@ -205,13 +213,18 @@
         </div>
         <button type="button" onclick={() => (logDom = null)} class="text-fg-muted hover:text-fg"><Icon name="close" size={16} /></button>
       </div>
-      <pre class="h-56 overflow-auto rounded-sm border bg-[#050507] text-[#e4e4e7] p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{logLines.length ? logLines.join('\n') : 'No log lines.'}</pre>
+      <LogViewer
+        lines={logLines}
+        heightClass="h-60"
+        filename={`nginx-${logDom.domain}-${logStream}.log`}
+        emptyText="No Nginx log lines recorded for this domain yet."
+      />
     </div>
   {/if}
 </div>
 
 {#if formModal}
-  <div class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+  <div class="fixed inset-0 z-40 bg-black/60 flex items-center justify-center p-4">
     <form onsubmit={saveDomain} class="w-full max-w-lg rounded border bg-surface-low p-5 space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold">Add / Update Domain</h3>
@@ -219,12 +232,12 @@
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="block text-xs text-fg-muted mb-1">Domain / Subdomain</label>
-          <input bind:value={fDomain} required placeholder="app.example.com" class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+          <label for="dom-name" class="block text-xs text-fg-muted mb-1">Domain / Subdomain</label>
+          <input id="dom-name" bind:value={fDomain} required placeholder="app.example.com" class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
         </div>
         <div>
-          <label class="block text-xs text-fg-muted mb-1">Mode</label>
-          <select bind:value={fMode} class="w-full h-9 px-2.5 rounded-sm border bg-surface-lowest text-sm">
+          <label for="dom-mode" class="block text-xs text-fg-muted mb-1">Mode</label>
+          <select id="dom-mode" bind:value={fMode} class="w-full h-9 px-2.5 rounded-sm border bg-surface-lowest text-sm">
             <option value="proxy">Reverse Proxy (PM2/Port)</option>
             <option value="static">Static / SPA (dist/)</option>
             <option value="php">PHP-FPM</option>
@@ -234,20 +247,25 @@
       </div>
       {#if fMode === 'proxy' || fMode === 'hybrid'}
         <div>
-          <label class="block text-xs text-fg-muted mb-1">Upstream Port (127.0.0.1)</label>
-          <input type="number" bind:value={fPort} required class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+          <label for="dom-port" class="block text-xs text-fg-muted mb-1">Upstream Port (127.0.0.1)</label>
+          <input id="dom-port" type="number" bind:value={fPort} required class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
         </div>
       {/if}
       {#if fMode !== 'proxy'}
         <div>
-          <label class="block text-xs text-fg-muted mb-1">Document Root Folder</label>
-          <input bind:value={fRoot} required class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+          <label for="dom-root" class="block text-xs text-fg-muted mb-1">Document Root Folder</label>
+          <div class="flex gap-2">
+            <input id="dom-root" bind:value={fRoot} required class="flex-1 h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+            <button type="button" onclick={() => (rootPickerOpen = true)} class="px-3 h-9 rounded-sm border bg-surface-lowest hover:bg-surface-high text-xs font-medium shrink-0">
+              Browse...
+            </button>
+          </div>
         </div>
       {/if}
       {#if fMode === 'php'}
         <div>
-          <label class="block text-xs text-fg-muted mb-1">PHP Version</label>
-          <select bind:value={fPhp} class="w-full h-9 px-2.5 rounded-sm border bg-surface-lowest text-sm">
+          <label for="dom-php" class="block text-xs text-fg-muted mb-1">PHP Version</label>
+          <select id="dom-php" bind:value={fPhp} class="w-full h-9 px-2.5 rounded-sm border bg-surface-lowest text-sm">
             <option value="8.3">PHP 8.3</option>
             <option value="8.2">PHP 8.2</option>
             <option value="8.1">PHP 8.1</option>
@@ -256,8 +274,8 @@
       {/if}
       <div class="grid grid-cols-2 gap-3 items-center">
         <div>
-          <label class="block text-xs text-fg-muted mb-1">Max Upload (MB)</label>
-          <input type="number" bind:value={fBodyMb} class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+          <label for="dom-body" class="block text-xs text-fg-muted mb-1">Max Upload (MB)</label>
+          <input id="dom-body" type="number" bind:value={fBodyMb} class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
         </div>
         <label class="flex items-center gap-2 text-xs pt-4 cursor-pointer">
           <input type="checkbox" bind:checked={fWs} /> Enable WebSocket Upgrade
@@ -296,8 +314,8 @@
       </div>
       <p class="text-xs text-fg-muted">Issue HTTPS certificate for <strong class="font-mono text-fg">{sslDom.domain}</strong> via Certbot.</p>
       <div>
-        <label class="block text-xs text-fg-muted mb-1">Admin Email</label>
-        <input type="email" bind:value={sslEmail} required placeholder="admin@example.com" class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm" />
+        <label for="ssl-email" class="block text-xs text-fg-muted mb-1">Admin Email</label>
+        <input id="ssl-email" type="email" bind:value={sslEmail} required placeholder="admin@example.com" class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm" />
       </div>
       <div class="flex justify-end gap-2 pt-1">
         <button type="button" onclick={() => (sslDom = null)} class="px-3 h-9 rounded-sm border text-xs">Cancel</button>
@@ -308,3 +326,12 @@
     </form>
   </div>
 {/if}
+
+<FolderPickerModal
+  open={rootPickerOpen}
+  mode="dir"
+  title="Select Document Root Folder"
+  initialPath={fRoot}
+  onSelect={(p) => (fRoot = p)}
+  onClose={() => (rootPickerOpen = false)}
+/>

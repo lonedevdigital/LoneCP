@@ -11,7 +11,6 @@ axum = { version = "0.8", features = ["ws", "multipart"] }
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rcgen = "0.13"
-tower-http = { version = "0.6", features = ["limit"] }
 
 # Serialization & Embedded Static UI
 serde = { version = "1", features = ["derive"] }

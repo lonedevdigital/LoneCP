@@ -243,6 +243,55 @@ pub fn list_services_for_app(store: &Store, app_id: i64) -> AppResult<Vec<AppSer
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct GlobalDeploymentItem {
+    pub id: i64,
+    pub app_id: i64,
+    pub app_name: String,
+    pub ref_name: String,
+    pub commit_hash: String,
+    pub status: String,
+    pub duration_ms: i64,
+    pub log_path: String,
+    pub started_at: String,
+}
+
+pub fn list_all_deployments(store: &Store) -> AppResult<Vec<GlobalDeploymentItem>> {
+    store.with_conn(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT d.id, d.app_id, a.name, d.ref_name, d.commit_hash, d.status, d.duration_ms, d.log_path, d.started_at
+             FROM deployments d
+             JOIN github_apps a ON a.id = d.app_id
+             ORDER BY d.id DESC LIMIT 50",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(GlobalDeploymentItem {
+                id: r.get(0)?,
+                app_id: r.get(1)?,
+                app_name: r.get(2)?,
+                ref_name: r.get(3)?,
+                commit_hash: r.get(4)?,
+                status: r.get(5)?,
+                duration_ms: r.get(6)?,
+                log_path: r.get(7)?,
+                started_at: r.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
+pub fn delete_app_service(store: &Store, service_id: i64) -> AppResult<()> {
+    store.with_conn(|conn| {
+        conn.execute("DELETE FROM app_services WHERE id = ?1", [service_id])?;
+        Ok(())
+    })
+}
+
 pub fn list_deployments(store: &Store, app_id: i64) -> AppResult<Vec<DeploymentRecord>> {
     store.with_conn(|conn| {
         let mut stmt = conn.prepare(

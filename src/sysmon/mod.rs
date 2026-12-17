@@ -181,14 +181,24 @@ pub async fn get_services_status(_cfg: &AppConfig) -> Vec<ServiceStatus> {
 
     let mut out = Vec::with_capacity(MANAGED_SERVICES.len());
     for (name, unit) in MANAGED_SERVICES {
-        let active_res = run_cmd_capture("systemctl", &["is-active", unit], None, &[], 5).await;
-        let (active, status_text) = match active_res {
-            Ok(o) => {
-                let txt = o.stdout.trim().to_string();
-                let is_act = o.code == 0 && txt == "active";
-                (is_act, if txt.is_empty() { "inactive".to_string() } else { txt })
+        let (active, status_text) = if *unit == "ufw" {
+            match run_cmd_capture("ufw", &["status"], None, &[], 5).await {
+                Ok(o) if o.code == 0 => {
+                    let is_act = o.stdout.lines().any(|l| l.contains("Status: active"));
+                    (is_act, if is_act { "active".to_string() } else { "inactive".to_string() })
+                }
+                _ => (false, "inactive".to_string()),
             }
-            Err(_) => (false, "unknown".to_string()),
+        } else {
+            let active_res = run_cmd_capture("systemctl", &["is-active", unit], None, &[], 5).await;
+            match active_res {
+                Ok(o) => {
+                    let txt = o.stdout.trim().to_string();
+                    let is_act = o.code == 0 && txt == "active";
+                    (is_act, if txt.is_empty() { "inactive".to_string() } else { txt })
+                }
+                Err(_) => (false, "unknown".to_string()),
+            }
         };
 
         let unit_file = format!("/lib/systemd/system/{unit}.service");

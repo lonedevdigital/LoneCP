@@ -32,6 +32,10 @@
   let editContent = $state('');
   let newNameModal = $state<'file' | 'folder' | null>(null);
   let newItemName = $state('');
+  let renameTarget = $state<FileEntry | null>(null);
+  let renameValue = $state('');
+  let chmodTarget = $state<FileEntry | null>(null);
+  let chmodValue = $state('0755');
   let fileInput: HTMLInputElement;
 
   async function loadDir(path = currentPath) {
@@ -109,6 +113,46 @@
     }
   }
 
+  async function submitRename(e: SubmitEvent) {
+    e.preventDefault();
+    if (!renameTarget || !renameValue.trim()) return;
+    const sep = currentPath.includes('\\') ? '\\' : '/';
+    const to = `${currentPath}${currentPath.endsWith(sep) ? '' : sep}${renameValue.trim()}`;
+    try {
+      await api('/files/rename', { method: 'POST', body: JSON.stringify({ from: renameTarget.path, to }) });
+      app.notify('Renamed', 'success');
+      renameTarget = null;
+      await loadDir();
+    } catch (err: any) {
+      app.notify(err?.message || 'Rename failed', 'error');
+    }
+  }
+
+  async function submitChmod(e: SubmitEvent) {
+    e.preventDefault();
+    if (!chmodTarget) return;
+    try {
+      await api('/files/chmod', { method: 'POST', body: JSON.stringify({ path: chmodTarget.path, mode: chmodValue }) });
+      app.notify(`Permissions updated to ${chmodValue}`, 'success');
+      chmodTarget = null;
+      await loadDir();
+    } catch (err: any) {
+      app.notify(err?.message || 'chmod failed', 'error');
+    }
+  }
+
+  async function compressEntry(entry: FileEntry) {
+    const sep = currentPath.includes('\\') ? '\\' : '/';
+    const dest = `${currentPath}${currentPath.endsWith(sep) ? '' : sep}${entry.name}.zip`;
+    try {
+      await api('/files/compress', { method: 'POST', body: JSON.stringify({ sources: [entry.path], dest_zip: dest }) });
+      app.notify(`Created ${entry.name}.zip`, 'success');
+      await loadDir();
+    } catch (err: any) {
+      app.notify(err?.message || 'Compress failed', 'error');
+    }
+  }
+
   async function deleteItem(entry: FileEntry) {
     if (!confirm(`Delete '${entry.name}'?`)) return;
     await api(`/files/delete?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
@@ -170,7 +214,6 @@
   </div>
 
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-    <!-- Project Folders Quick-Jump -->
     <aside class="lg:col-span-3 rounded border bg-surface-lowest p-3 space-y-2.5 h-fit">
       <div class="flex items-center justify-between">
         <span class="text-xs font-semibold">Project Folders</span>
@@ -197,7 +240,6 @@
       </div>
     </aside>
 
-    <!-- Main Explorer -->
     <div class="lg:col-span-9 space-y-3">
       <div class="flex flex-wrap items-center gap-2 rounded border bg-surface-lowest p-2.5">
         <button type="button" onclick={goParent} class="px-2 h-8 rounded-xs border bg-surface-low hover:bg-surface-high text-xs font-mono">..</button>
@@ -238,12 +280,19 @@
                   </button>
                 </td>
                 <td class="px-3 py-2 font-mono tabular-nums text-fg-muted">{entry.is_dir ? '-' : formatBytes(entry.size)}</td>
-                <td class="px-3 py-2 font-mono text-fg-muted">{entry.mode}</td>
+                <td class="px-3 py-2 font-mono text-fg-muted">
+                  <button type="button" onclick={() => { chmodTarget = entry; chmodValue = entry.mode; }} class="hover:text-primary underline-offset-2 hover:underline">
+                    {entry.mode}
+                  </button>
+                </td>
                 <td class="px-3 py-2 font-mono text-fg-muted">{entry.modified}</td>
                 <td class="px-3 py-2 text-right whitespace-nowrap space-x-1">
                   {#if entry.name.endsWith('.zip') || entry.name.endsWith('.tar.gz') || entry.name.endsWith('.tgz')}
                     <button type="button" onclick={() => extractZip(entry)} class="px-2 py-0.5 rounded-xs border text-[11px]">Extract</button>
+                  {:else}
+                    <button type="button" onclick={() => compressEntry(entry)} class="px-2 py-0.5 rounded-xs border text-[11px]">Zip</button>
                   {/if}
+                  <button type="button" onclick={() => { renameTarget = entry; renameValue = entry.name; }} class="px-2 py-0.5 rounded-xs border text-[11px]">Rename</button>
                   <a href={`/api/v1/files/download?path=${encodeURIComponent(entry.path)}`} class="px-2 py-0.5 rounded-xs border inline-block text-[11px]">Download</a>
                   <button type="button" onclick={() => deleteItem(entry)} class="px-2 py-0.5 rounded-xs border text-danger-fg text-[11px]">Delete</button>
                 </td>
@@ -280,6 +329,32 @@
       <div class="flex justify-end gap-2">
         <button type="button" onclick={() => (newNameModal = null)} class="px-3 h-9 rounded-sm border text-xs">Cancel</button>
         <button type="submit" class="px-4 h-9 rounded-sm bg-primary-container text-white text-xs font-medium">Create</button>
+      </div>
+    </form>
+  </div>
+{/if}
+
+{#if renameTarget}
+  <div class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <form onsubmit={submitRename} class="w-full max-w-sm rounded border bg-surface-low p-5 space-y-3">
+      <h3 class="text-base font-semibold">Rename Entry</h3>
+      <input bind:value={renameValue} required class="w-full h-9 px-3 rounded-sm border bg-surface-lowest font-mono text-sm" />
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick={() => (renameTarget = null)} class="px-3 h-9 rounded-sm border text-xs">Cancel</button>
+        <button type="submit" class="px-4 h-9 rounded-sm bg-primary-container text-white text-xs font-medium">Rename</button>
+      </div>
+    </form>
+  </div>
+{/if}
+
+{#if chmodTarget}
+  <div class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <form onsubmit={submitChmod} class="w-full max-w-sm rounded border bg-surface-low p-5 space-y-3">
+      <h3 class="text-base font-semibold">Permissions (chmod) — {chmodTarget.name}</h3>
+      <input bind:value={chmodValue} required placeholder="0755" class="w-full h-9 px-3 rounded-sm border bg-surface-lowest font-mono text-sm" />
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick={() => (chmodTarget = null)} class="px-3 h-9 rounded-sm border text-xs">Cancel</button>
+        <button type="submit" class="px-4 h-9 rounded-sm bg-primary-container text-white text-xs font-medium">Apply Mode</button>
       </div>
     </form>
   </div>

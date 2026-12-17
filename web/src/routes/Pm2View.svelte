@@ -3,6 +3,8 @@
   import { api, formatBytes } from '../lib/api/client';
   import { app } from '../lib/stores/app.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import LogViewer from '../lib/components/LogViewer.svelte';
+  import FolderPickerModal from '../lib/components/FolderPickerModal.svelte';
 
   interface Pm2Proc {
     pm_id: number;
@@ -25,6 +27,9 @@
   let newScript = $state('dist/index.js');
   let newInstances = $state(1);
   let newPort = $state(3005);
+
+  let cwdPickerOpen = $state(false);
+  let scriptPickerOpen = $state(false);
 
   let activeLogProc = $state<string | null>(null);
   let logStream = $state<'stdout' | 'stderr'>('stdout');
@@ -64,6 +69,7 @@
       });
       app.notify(res.message, 'success');
       addModal = false;
+      newName = '';
       await loadProcs();
     } catch (err: any) {
       app.notify(err?.message || 'Failed to create PM2 process', 'error');
@@ -93,11 +99,14 @@
     return `${Math.floor(h / 24)}d`;
   }
 
-  let filteredLogs = $derived(
-    logFilter.trim()
-      ? logLines.filter((l) => l.toLowerCase().includes(logFilter.trim().toLowerCase()))
-      : logLines
-  );
+  function handleScriptSelected(fullPath: string) {
+    const normCwd = newCwd.replace(/\/+$/, '');
+    if (normCwd && fullPath.startsWith(normCwd + '/')) {
+      newScript = fullPath.slice(normCwd.length + 1);
+    } else {
+      newScript = fullPath;
+    }
+  }
 
   onMount(loadProcs);
 </script>
@@ -106,7 +115,7 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="text-xl font-semibold tracking-tight">PM2 Process Manager</h2>
-      <p class="text-xs text-fg-muted mt-0.5">Manage Node.js processes, zero-downtime reloads, and live timestamped stdout/stderr logs</p>
+      <p class="text-xs text-fg-muted mt-0.5">Manage Node.js processes, zero-downtime reloads, folder browsing, and live timestamped logs</p>
     </div>
     <div class="flex items-center gap-2">
       <button type="button" onclick={() => act('all', 'save')} class="px-3 h-9 rounded-sm border bg-surface-low hover:bg-surface-high text-xs font-medium">
@@ -144,7 +153,7 @@
             <td class="px-3 py-2.5 font-mono text-fg-muted">{p.pm_id}</td>
             <td class="px-3 py-2.5">
               <div class="font-semibold">{p.name}</div>
-              <div class="text-[11px] font-mono text-fg-muted truncate max-w-[200px]">{p.cwd}</div>
+              <div class="text-[11px] font-mono text-fg-muted truncate max-w-[220px]">{p.cwd}</div>
             </td>
             <td class="px-3 py-2.5">
               <span class="px-2 py-0.5 rounded-full text-[11px] font-medium {p.status === 'online' ? 'bg-success-container text-success-fg' : 'bg-danger-container text-danger-fg'}">
@@ -158,6 +167,7 @@
             <td class="px-3 py-2.5 font-mono">{p.mode}{p.port ? ` :${p.port}` : ''}</td>
             <td class="px-3 py-2.5 text-right whitespace-nowrap space-x-1">
               <button type="button" onclick={() => openLogs(p.name, 'stdout')} class="px-2 py-1 rounded-xs border bg-surface-low hover:bg-surface-high text-[11px]">Logs</button>
+              <button type="button" onclick={() => app.openFilesAt(p.cwd)} class="px-2 py-1 rounded-xs border bg-surface-low hover:bg-surface-high text-[11px]">Files</button>
               <button type="button" onclick={() => act(p.name, 'reload')} class="px-2 py-1 rounded-xs border bg-surface-low hover:bg-surface-high text-[11px]">Reload</button>
               <button type="button" onclick={() => act(p.name, p.status === 'online' ? 'stop' : 'start')} class="px-2 py-1 rounded-xs border bg-surface-low hover:bg-surface-high text-[11px]">
                 {p.status === 'online' ? 'Stop' : 'Start'}
@@ -197,38 +207,54 @@
           <button type="button" onclick={() => (activeLogProc = null)} class="text-fg-muted hover:text-fg"><Icon name="close" size={16} /></button>
         </div>
       </div>
-      <pre class="h-64 overflow-auto rounded-sm border bg-[#050507] text-[#e4e4e7] p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{filteredLogs.length ? filteredLogs.join('\n') : 'No log lines.'}</pre>
+      <LogViewer
+        lines={logLines}
+        searchQuery={logFilter}
+        heightClass="h-64"
+        filename={`pm2-${activeLogProc}-${logStream}.log`}
+        emptyText="No PM2 log lines recorded."
+      />
     </div>
   {/if}
 </div>
 
 {#if addModal}
-  <div class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-    <form onsubmit={createProc} class="w-full max-w-md rounded border bg-surface-low p-5 space-y-3">
+  <div class="fixed inset-0 z-40 bg-black/60 flex items-center justify-center p-4">
+    <form onsubmit={createProc} class="w-full max-w-lg rounded border bg-surface-low p-5 space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold">Add PM2 Process</h3>
         <button type="button" onclick={() => (addModal = false)} class="text-fg-muted hover:text-fg"><Icon name="close" size={18} /></button>
       </div>
       <div>
-        <label class="block text-xs text-fg-muted mb-1">Process Name</label>
-        <input bind:value={newName} required placeholder="api-server" class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm" />
+        <label for="pm2-name" class="block text-xs text-fg-muted mb-1">Process Name</label>
+        <input id="pm2-name" bind:value={newName} required placeholder="api-server" class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm" />
       </div>
       <div>
-        <label class="block text-xs text-fg-muted mb-1">Working Directory</label>
-        <input bind:value={newCwd} required class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+        <label for="pm2-cwd" class="block text-xs text-fg-muted mb-1">Working Directory</label>
+        <div class="flex gap-2">
+          <input id="pm2-cwd" bind:value={newCwd} required class="flex-1 h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+          <button type="button" onclick={() => (cwdPickerOpen = true)} class="px-3 h-9 rounded-sm border bg-surface-lowest hover:bg-surface-high text-xs font-medium shrink-0">
+            Browse...
+          </button>
+        </div>
       </div>
       <div>
-        <label class="block text-xs text-fg-muted mb-1">Entry Script / Command</label>
-        <input bind:value={newScript} required class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+        <label for="pm2-script" class="block text-xs text-fg-muted mb-1">Entry Script / Command</label>
+        <div class="flex gap-2">
+          <input id="pm2-script" bind:value={newScript} required class="flex-1 h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+          <button type="button" onclick={() => (scriptPickerOpen = true)} class="px-3 h-9 rounded-sm border bg-surface-lowest hover:bg-surface-high text-xs font-medium shrink-0">
+            Pick File...
+          </button>
+        </div>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="block text-xs text-fg-muted mb-1">Instances</label>
-          <input type="number" min="1" max="32" bind:value={newInstances} class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+          <label for="pm2-inst" class="block text-xs text-fg-muted mb-1">Instances</label>
+          <input id="pm2-inst" type="number" min="1" max="32" bind:value={newInstances} class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
         </div>
         <div>
-          <label class="block text-xs text-fg-muted mb-1">PORT Env (checked)</label>
-          <input type="number" min="1" max="65535" bind:value={newPort} class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+          <label for="pm2-port" class="block text-xs text-fg-muted mb-1">PORT Env (checked)</label>
+          <input id="pm2-port" type="number" min="1" max="65535" bind:value={newPort} class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
         </div>
       </div>
       <div class="flex justify-end gap-2 pt-1">
@@ -238,3 +264,21 @@
     </form>
   </div>
 {/if}
+
+<FolderPickerModal
+  open={cwdPickerOpen}
+  mode="dir"
+  title="Select Working Directory for PM2"
+  initialPath={newCwd}
+  onSelect={(p) => (newCwd = p)}
+  onClose={() => (cwdPickerOpen = false)}
+/>
+
+<FolderPickerModal
+  open={scriptPickerOpen}
+  mode="file"
+  title="Select Entry Script File"
+  initialPath={newCwd}
+  onSelect={handleScriptSelected}
+  onClose={() => (scriptPickerOpen = false)}
+/>

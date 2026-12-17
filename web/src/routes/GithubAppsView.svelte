@@ -3,6 +3,7 @@
   import { api, createAuthenticatedWs } from '../lib/api/client';
   import { app } from '../lib/stores/app.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import LogViewer from '../lib/components/LogViewer.svelte';
 
   interface AppService {
     id: number;
@@ -279,6 +280,13 @@
     await loadApps();
   }
 
+  async function deleteService(serviceId: number, serviceName: string) {
+    if (!confirm(`Delete sub-service '${serviceName}'?`)) return;
+    await api(`/github/services/${serviceId}`, { method: 'DELETE' });
+    app.notify(`Removed sub-service '${serviceName}'`, 'info');
+    await loadApps();
+  }
+
   onMount(() => {
     loadApps();
     return () => deployWs?.close();
@@ -457,6 +465,13 @@
                     >
                       Attach Domain
                     </button>
+                    <button
+                      type="button"
+                      onclick={() => deleteService(svc.id, svc.name)}
+                      class="px-2 h-7 rounded-xs border text-danger-fg hover:bg-danger-container text-xs"
+                    >
+                      Delete
+                    </button>
                   </div>
                 </div>
               {/each}
@@ -478,7 +493,12 @@
               </button>
             {/if}
           </div>
-          <pre class="h-56 overflow-auto rounded-sm border bg-[#050507] text-[#e4e4e7] p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{liveLogs.length ? liveLogs.join('\n') : 'No active deploy log selected.'}</pre>
+          <LogViewer
+            lines={liveLogs}
+            heightClass="h-56"
+            filename={selectedApp ? `deploy-${selectedApp.name}.log` : 'deploy.log'}
+            emptyText="No active deploy log selected."
+          />
 
           {#if deployments.length > 0}
             <div class="pt-2 border-t">

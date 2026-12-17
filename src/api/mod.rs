@@ -23,9 +23,10 @@ use crate::crypto::{
     verify_totp_code,
 };
 use crate::database::{
-    backup_database, create_database, create_db_user, delete_database, list_backups,
-    list_databases, resolve_backup_file, restore_database, BackupRestoreReq, CreateDatabaseReq,
-    CreateDbUserReq,
+    backup_database, create_database, create_db_user, delete_backup, delete_database,
+    delete_db_user, get_redis_info, list_backups, list_databases, list_db_tables, list_db_users,
+    redis_flush_all, resolve_backup_file, restore_database, restore_uploaded_sql,
+    BackupRestoreReq, CreateDatabaseReq, CreateDbUserReq,
 };
 use crate::error::{AppError, AppResult};
 use crate::exec::LogHub;
@@ -39,9 +40,10 @@ use crate::firewall::{
     list_cron_jobs, toggle_cron_job, toggle_ufw, AddFirewallRuleReq, CreateCronReq,
 };
 use crate::github::{
-    create_github_app, delete_github_app, get_service_env, inspect_repo_versions, list_deployments,
-    list_github_apps, save_service_env, trigger_deploy, upsert_app_service, CreateGithubAppReq,
-    DeployManager, DeployReq, EnvEntry, UpsertServiceReq,
+    create_github_app, delete_app_service, delete_github_app, get_service_env,
+    inspect_repo_versions, list_all_deployments, list_deployments, list_github_apps,
+    save_service_env, trigger_deploy, upsert_app_service, CreateGithubAppReq, DeployManager,
+    DeployReq, EnvEntry, UpsertServiceReq,
 };
 use crate::installer::{list_installer_jobs, list_software_catalog, InstallActionReq, InstallerQueue};
 use crate::logs::query_logs;
@@ -91,9 +93,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/github/apps/{id}", delete(delete_github_app_handler))
         .route("/github/apps/{id}/inspect", get(inspect_github_app_handler))
         .route("/github/apps/{id}/services", post(upsert_app_service_handler))
+        .route("/github/services/{id}", delete(delete_app_service_handler))
         .route("/github/services/{id}/env", get(get_service_env_handler).put(save_service_env_handler))
         .route("/github/apps/{id}/deploy", post(deploy_github_app_handler))
         .route("/github/apps/{id}/deployments", get(list_deployments_handler))
+        .route("/github/deployments", get(list_all_deployments_handler))
         .route("/github/deployments/{id}/cancel", post(cancel_deployment_handler))
         // PM2
         .route("/pm2/processes", get(list_pm2_handler).post(create_pm2_handler))
@@ -107,11 +111,15 @@ pub fn build_router(state: AppState) -> Router {
         // Databases
         .route("/databases", get(list_databases_handler).post(create_database_handler))
         .route("/databases/{engine}/{name}", delete(delete_database_handler))
-        .route("/databases/users", post(create_db_user_handler))
+        .route("/databases/{engine}/{name}/tables", get(list_db_tables_handler))
+        .route("/databases/users", get(list_db_users_handler).post(create_db_user_handler).delete(delete_db_user_handler))
         .route("/databases/backups", get(list_backups_handler))
         .route("/databases/backup", post(backup_database_handler))
         .route("/databases/restore", post(restore_database_handler))
-        .route("/databases/backups/{filename}", get(download_backup_handler))
+        .route("/databases/restore-upload", post(restore_upload_handler))
+        .route("/databases/backups/{filename}", get(download_backup_handler).delete(delete_backup_handler))
+        .route("/databases/redis/info", get(redis_info_handler))
+        .route("/databases/redis/flush", post(redis_flush_handler))
         // File Manager
         .route("/files/list", get(list_files_handler))
         .route("/files/projects", get(list_project_folders_handler))
@@ -602,11 +610,27 @@ async fn deploy_github_app_handler(
     Ok(Json(rec))
 }
 
+async fn delete_app_service_handler(
+    State(state): State<AppState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    AxumPath(id): AxumPath<i64>,
+) -> AppResult<Json<serde_json::Value>> {
+    delete_app_service(&state.store, id)?;
+    state.store.write_audit(&user.username, &user.ip, "delete_app_service", &format!("service:{id}"), "success", "Removed sub-service");
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 async fn list_deployments_handler(
     State(state): State<AppState>,
     AxumPath(app_id): AxumPath<i64>,
 ) -> AppResult<Json<Vec<crate::store::DeploymentRecord>>> {
     Ok(Json(list_deployments(&state.store, app_id)?))
+}
+
+async fn list_all_deployments_handler(
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<crate::github::GlobalDeploymentItem>>> {
+    Ok(Json(list_all_deployments(&state.store)?))
 }
 
 async fn cancel_deployment_handler(
@@ -815,6 +839,82 @@ async fn download_backup_handler(
         bytes,
     )
         .into_response())
+}
+
+async fn delete_backup_handler(
+    State(state): State<AppState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    AxumPath(filename): AxumPath<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    delete_backup(&state.cfg, &filename)?;
+    state.store.write_audit(&user.username, &user.ip, "delete_backup", &filename, "success", "Deleted backup");
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct DbUserDeleteQuery {
+    engine: String,
+    username: String,
+    host: Option<String>,
+}
+
+async fn list_db_users_handler(
+    Query(q): Query<DbListQuery>,
+) -> AppResult<Json<Vec<crate::database::DbUserInfo>>> {
+    let engine = q.engine.as_deref().unwrap_or("mariadb");
+    Ok(Json(list_db_users(engine).await?))
+}
+
+async fn delete_db_user_handler(
+    State(state): State<AppState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    Query(q): Query<DbUserDeleteQuery>,
+) -> AppResult<Json<serde_json::Value>> {
+    let msg = delete_db_user(&q.engine, &q.username, q.host.as_deref()).await?;
+    state.store.write_audit(&user.username, &user.ip, "delete_db_user", &q.username, "success", &msg);
+    Ok(Json(serde_json::json!({ "message": msg })))
+}
+
+async fn list_db_tables_handler(
+    AxumPath((engine, name)): AxumPath<(String, String)>,
+) -> AppResult<Json<Vec<crate::database::DbTableInfo>>> {
+    Ok(Json(list_db_tables(&engine, &name).await?))
+}
+
+#[derive(Deserialize)]
+struct RestoreUploadQuery {
+    engine: String,
+    database: String,
+}
+
+async fn restore_upload_handler(
+    State(state): State<AppState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    Query(q): Query<RestoreUploadQuery>,
+    mut multipart: Multipart,
+) -> AppResult<Json<serde_json::Value>> {
+    let Some(field) = multipart.next_field().await.map_err(|e| AppError::bad_request(e.to_string()))? else {
+        return Err(AppError::bad_request("SQL file upload is required"));
+    };
+    let fname = field.file_name().unwrap_or("upload.sql").to_ascii_lowercase();
+    let is_gz = fname.ends_with(".gz");
+    let bytes = field.bytes().await.map_err(|e| AppError::bad_request(e.to_string()))?;
+    let msg = restore_uploaded_sql(&q.engine, &q.database, &bytes, is_gz).await?;
+    state.store.write_audit(&user.username, &user.ip, "restore_upload", &q.database, "success", &fname);
+    Ok(Json(serde_json::json!({ "message": msg })))
+}
+
+async fn redis_info_handler() -> Json<crate::database::RedisInfo> {
+    Json(get_redis_info().await)
+}
+
+async fn redis_flush_handler(
+    State(state): State<AppState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+) -> AppResult<Json<serde_json::Value>> {
+    let msg = redis_flush_all().await?;
+    state.store.write_audit(&user.username, &user.ip, "redis_flush", "redis", "success", &msg);
+    Ok(Json(serde_json::json!({ "message": msg })))
 }
 
 // --- File Manager Handlers ---
