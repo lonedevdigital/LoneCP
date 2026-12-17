@@ -265,7 +265,10 @@ async fn execute_installer_job(
         return Err(AppError::forbidden("Root privileges are required to install or remove system packages"));
     }
 
-    let envs = vec![("DEBIAN_FRONTEND".to_string(), "noninteractive".to_string())];
+    let envs = vec![
+        ("DEBIAN_FRONTEND".to_string(), "noninteractive".to_string()),
+        ("NEEDRESTART_SUSPEND".to_string(), "1".to_string()),
+    ];
 
     if job.action == "uninstall" {
         let pkgs: Vec<String> = match job.package.as_str() {

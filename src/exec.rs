@@ -180,7 +180,9 @@ pub async fn run_cmd_stream(
         tokio::spawn(async move {
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let _ = tx_out.send(line).await;
+                if !line.trim().is_empty() {
+                    let _ = tx_out.send(line).await;
+                }
             }
         });
     }
@@ -189,7 +191,9 @@ pub async fn run_cmd_stream(
         tokio::spawn(async move {
             let mut lines = BufReader::new(err).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let _ = tx_err.send(format!("[ERR] {line}")).await;
+                if !line.trim().is_empty() {
+                    let _ = tx_err.send(line).await;
+                }
             }
         });
     }

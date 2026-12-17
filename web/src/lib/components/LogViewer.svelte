@@ -28,7 +28,14 @@
 
   function classify(line: string): LineLevel {
     const low = line.toLowerCase();
-    if (line.includes('[ERR]') || /\b(error|failed|fatal|emerg|crit|panic)\b/.test(low) || /" 5\d\d /.test(line)) {
+    const { body } = splitTimestamp(line);
+    const bodyLow = body.toLowerCase();
+    if (
+      line.includes('[ERR]') ||
+      /^e:\s/.test(bodyLow) ||
+      /\b(error|err!|failed|fatal|emerg|crit|panic|exception|traceback|syntaxerror|enoent|eacces|permission denied)\b/.test(low) ||
+      /" 5\d\d /.test(line)
+    ) {
       return 'err';
     }
     if (line.includes('[WARN]') || /\b(warn|warning)\b/.test(low) || /" 4\d\d /.test(line)) {
