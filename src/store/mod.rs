@@ -255,6 +255,11 @@ impl Store {
                     status TEXT NOT NULL,
                     detail TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TABLE IF NOT EXISTS pm2_groups (
+                    app_name TEXT PRIMARY KEY,
+                    section_name TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(id DESC);
                 CREATE INDEX IF NOT EXISTS idx_deploy_app ON deployments(app_id, id DESC);
                 ",
@@ -473,6 +478,44 @@ impl Store {
                 }
             }
             Ok(out)
+        })
+    }
+
+    pub fn get_pm2_sections(&self) -> AppResult<std::collections::HashMap<String, String>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT app_name, section_name FROM pm2_groups")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut map = std::collections::HashMap::new();
+            for row in rows {
+                let (app, sec) = row?;
+                map.insert(app, sec);
+            }
+            Ok(map)
+        })
+    }
+
+    pub fn set_pm2_section(&self, app_name: &str, section_name: &str) -> AppResult<()> {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.with_conn(|conn| {
+            if section_name.trim().is_empty() {
+                conn.execute("DELETE FROM pm2_groups WHERE app_name = ?1", params![app_name])?;
+            } else {
+                conn.execute(
+                    "INSERT INTO pm2_groups (app_name, section_name, updated_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(app_name) DO UPDATE SET section_name = excluded.section_name, updated_at = excluded.updated_at",
+                    params![app_name, section_name.trim(), now],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_pm2_section(&self, app_name: &str) -> AppResult<()> {
+        self.with_conn(|conn| {
+            conn.execute("DELETE FROM pm2_groups WHERE app_name = ?1", params![app_name])?;
+            Ok(())
         })
     }
 }

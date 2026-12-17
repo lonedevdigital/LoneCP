@@ -52,7 +52,10 @@ use crate::nginx::{
     list_domains, read_domain_raw_config, unbind_panel_domain, upsert_domain, IssueSslReq,
     UpsertDomainReq,
 };
-use crate::pm2::{control_pm2, create_pm2_process, list_pm2_processes, read_pm2_logs, CreatePm2Req};
+use crate::pm2::{
+    assign_pm2_section, control_pm2, control_pm2_section, create_pm2_process, list_pm2_processes,
+    read_pm2_logs, CreatePm2Req, SetPm2SectionReq,
+};
 use crate::self_update::{export_encrypted_config, import_encrypted_config};
 use crate::store::Store;
 use crate::sysmon::{configure_swapfile, control_service, get_services_status, SysMon};
@@ -101,8 +104,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/github/deployments/{id}/cancel", post(cancel_deployment_handler))
         // PM2
         .route("/pm2/processes", get(list_pm2_handler).post(create_pm2_handler))
+        .route("/pm2/processes/{name}/section", put(set_pm2_section_handler))
         .route("/pm2/processes/{name}/{action}", post(control_pm2_handler))
         .route("/pm2/processes/{name}/logs", get(pm2_logs_handler))
+        .route("/pm2/sections/{section}/{action}", post(control_pm2_section_handler))
         // Domains & SSL
         .route("/domains", get(list_domains_handler).post(upsert_domain_handler))
         .route("/domains/{id}", delete(delete_domain_handler))
@@ -646,7 +651,7 @@ async fn cancel_deployment_handler(
 // --- PM2 Handlers ---
 
 async fn list_pm2_handler(State(state): State<AppState>) -> AppResult<Json<Vec<crate::pm2::Pm2Process>>> {
-    Ok(Json(list_pm2_processes(&state.cfg).await?))
+    Ok(Json(list_pm2_processes(&state.cfg, &state.store).await?))
 }
 
 async fn create_pm2_handler(
@@ -654,7 +659,7 @@ async fn create_pm2_handler(
     axum::Extension(user): axum::Extension<AuthUser>,
     Json(req): Json<CreatePm2Req>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let msg = create_pm2_process(&state.cfg, &req).await?;
+    let msg = create_pm2_process(&state.cfg, &state.store, &req).await?;
     state.store.write_audit(&user.username, &user.ip, "pm2_create", &req.name, "success", &msg);
     Ok(Json(serde_json::json!({ "message": msg })))
 }
@@ -664,8 +669,29 @@ async fn control_pm2_handler(
     axum::Extension(user): axum::Extension<AuthUser>,
     AxumPath((name, action)): AxumPath<(String, String)>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let msg = control_pm2(&state.cfg, &name, &action).await?;
+    let msg = control_pm2(&state.cfg, &state.store, &name, &action).await?;
     state.store.write_audit(&user.username, &user.ip, &format!("pm2_{action}"), &name, "success", &msg);
+    Ok(Json(serde_json::json!({ "message": msg })))
+}
+
+async fn set_pm2_section_handler(
+    State(state): State<AppState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    AxumPath(name): AxumPath<String>,
+    Json(req): Json<SetPm2SectionReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    let msg = assign_pm2_section(&state.store, &name, &req.section)?;
+    state.store.write_audit(&user.username, &user.ip, "pm2_set_section", &name, "success", &msg);
+    Ok(Json(serde_json::json!({ "message": msg })))
+}
+
+async fn control_pm2_section_handler(
+    State(state): State<AppState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    AxumPath((section, action)): AxumPath<(String, String)>,
+) -> AppResult<Json<serde_json::Value>> {
+    let msg = control_pm2_section(&state.cfg, &state.store, &section, &action).await?;
+    state.store.write_audit(&user.username, &user.ip, &format!("pm2_section_{action}"), &section, "success", &msg);
     Ok(Json(serde_json::json!({ "message": msg })))
 }
 

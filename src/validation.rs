@@ -36,6 +36,24 @@ pub fn validate_pm2_name(name: &str) -> AppResult<String> {
     Ok(n.to_string())
 }
 
+pub fn validate_pm2_section(section: &str) -> AppResult<String> {
+    let s = section.trim();
+    if s.is_empty() {
+        return Ok(String::new());
+    }
+    if s.len() > 48 {
+        return Err(AppError::bad_request("Section name must be at most 48 characters"));
+    }
+    if s.starts_with('-')
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'_' | b'.' | b'/'))
+    {
+        return Err(AppError::bad_request("Section name contains invalid characters"));
+    }
+    Ok(s.to_string())
+}
+
 pub fn validate_db_ident(name: &str) -> AppResult<String> {
     let n = name.trim();
     if n.is_empty() || n.len() > 64 {
@@ -161,5 +179,13 @@ mod tests {
         assert_eq!(validate_relative_subpath("./apps/api").unwrap(), "apps/api");
         assert!(validate_relative_subpath("../etc").is_err());
         assert!(validate_relative_subpath("/etc/passwd").is_err());
+    }
+
+    #[test]
+    fn validates_pm2_section() {
+        assert_eq!(validate_pm2_section("  Ainz Core ").unwrap(), "Ainz Core");
+        assert_eq!(validate_pm2_section("").unwrap(), "");
+        assert!(validate_pm2_section("-bad").is_err());
+        assert!(validate_pm2_section("bad;cmd").is_err());
     }
 }
