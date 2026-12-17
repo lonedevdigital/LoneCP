@@ -3,8 +3,6 @@
 > **Control Panel Server Linux Native (~9 MB RAM · Single Binary 7 MB · UI ~54 kB Gzipped)**  
 > Dibangun dengan **Rust** dan **Svelte 5** untuk Ubuntu 24.04 / 22.04 & Debian — tanpa biaya langganan, tanpa fitur terkunci, tanpa beban runtime Python/Node wajib, dan tanpa mengganggu aplikasi yang sedang berjalan.
 
-![loneCP Dashboard Overview](docs/dashboard.png)
-
 ---
 
 ## Kenapa Harus Pakai loneCP?
