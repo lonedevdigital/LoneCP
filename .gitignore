@@ -1,0 +1,10 @@
+target/
+lonecp-data/
+design/stitch_lonecp_server_control_panel/
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

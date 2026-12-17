@@ -1,0 +1,60 @@
+[package]
+name = "lonecp"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-lightweight, secure, zero-downtime native Linux server control panel"
+
+[dependencies]
+# Async runtime & Web server (Axum + Rustls TLS)
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "time", "signal", "fs", "sync"] }
+axum = { version = "0.8", features = ["ws", "multipart"] }
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rcgen = "0.13"
+tower-http = { version = "0.6", features = ["limit"] }
+
+# Serialization & Embedded Static UI
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rust-embed = { version = "8", features = ["compression"] }
+mime_guess = "2"
+
+# Database (Bundled SQLite, zero OS dependency)
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Security & Cryptography
+argon2 = "0.5"
+aes-gcm = "0.10"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+rand = "0.8"
+subtle = "2.6"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+# System Monitoring & PTY Terminal
+sysinfo = "0.33"
+portable-pty = "0.8"
+
+# Safe Archives (Zip Slip & Symlink guarded)
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"
+
+# CLI, Time & Logging
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

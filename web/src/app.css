@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #FAFAFA;
+  --surface-lowest: #FFFFFF;
+  --surface-low: #F4F4F5;
+  --surface: #ECECEF;
+  --surface-high: #E4E4E7;
+  --surface-highest: #D4D4D8;
+  --fg: #09090B;
+  --fg-muted: #52525B;
+  --border: #E4E4E7;
+  --primary: #6B21A8;
+  --primary-container: #7E22CE;
+  --on-primary: #FFFFFF;
+  --success-container: #DCFCE7;
+  --on-success-container: #14532D;
+  --warning-container: #FEF3C7;
+  --on-warning-container: #78350F;
+  --danger-container: #FEE2E2;
+  --on-danger-container: #991B1B;
+}
+
+.dark {
+  --bg: #050507;
+  --surface-lowest: #0B0B0E;
+  --surface-low: #111115;
+  --surface: #18181D;
+  --surface-high: #202027;
+  --surface-highest: #27272A;
+  --fg: #F4F4F5;
+  --fg-muted: #A1A1AA;
+  --border: #27272A;
+  --primary: #C084FC;
+  --primary-container: #7E22CE;
+  --on-primary: #FFFFFF;
+  --success-container: #052E16;
+  --on-success-container: #86EFAC;
+  --warning-container: #451A03;
+  --on-warning-container: #FDE68A;
+  --danger-container: #450A0A;
+  --on-danger-container: #FCA5A5;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Crisp thin scrollbars for dense ops tables and logs */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--surface-highest);
+  border-radius: 9999px;
+}

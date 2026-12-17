@@ -1,0 +1,19 @@
+[Unit]
+Description=loneCP Native Server Control Panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/lonecp/lonecp serve
+WorkingDirectory=/opt/lonecp
+Restart=always
+RestartSec=3
+# Only restart the lonecp process itself on update/restart; never touch detached user workloads
+KillMode=process
+LimitNOFILE=65536
+NoNewPrivileges=false
+Environment=RUST_LOG=info,rustls=warn
+
+[Install]
+WantedBy=multi-user.target

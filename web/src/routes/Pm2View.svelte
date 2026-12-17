@@ -1,0 +1,240 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { api, formatBytes } from '../lib/api/client';
+  import { app } from '../lib/stores/app.svelte';
+  import Icon from '../lib/components/Icon.svelte';
+
+  interface Pm2Proc {
+    pm_id: number;
+    name: string;
+    status: string;
+    cpu: number;
+    memory_bytes: number;
+    uptime_ms: number;
+    restarts: number;
+    mode: string;
+    pid: number;
+    cwd: string;
+    port: number | null;
+  }
+
+  let procs = $state<Pm2Proc[]>([]);
+  let addModal = $state(false);
+  let newName = $state('');
+  let newCwd = $state('/var/www/lonecp-apps');
+  let newScript = $state('dist/index.js');
+  let newInstances = $state(1);
+  let newPort = $state(3005);
+
+  let activeLogProc = $state<string | null>(null);
+  let logStream = $state<'stdout' | 'stderr'>('stdout');
+  let logLines = $state<string[]>([]);
+  let logFilter = $state('');
+
+  async function loadProcs() {
+    try {
+      procs = await api<Pm2Proc[]>('/pm2/processes');
+    } catch (e: any) {
+      app.notify(e?.message || 'Failed to load PM2 list', 'error');
+    }
+  }
+
+  async function act(name: string, action: string) {
+    try {
+      const res = await api<{ message: string }>(`/pm2/processes/${encodeURIComponent(name)}/${action}`, { method: 'POST' });
+      app.notify(res.message, 'success');
+      await loadProcs();
+    } catch (err: any) {
+      app.notify(err?.message || 'PM2 action failed', 'error');
+    }
+  }
+
+  async function createProc(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      const res = await api<{ message: string }>('/pm2/processes', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newName,
+          cwd: newCwd,
+          script: newScript,
+          instances: Number(newInstances),
+          port: Number(newPort),
+        }),
+      });
+      app.notify(res.message, 'success');
+      addModal = false;
+      await loadProcs();
+    } catch (err: any) {
+      app.notify(err?.message || 'Failed to create PM2 process', 'error');
+    }
+  }
+
+  async function openLogs(name: string, stream: 'stdout' | 'stderr' = logStream) {
+    activeLogProc = name;
+    logStream = stream;
+    try {
+      const res = await api<{ lines: string[] }>(
+        `/pm2/processes/${encodeURIComponent(name)}/logs?stream=${stream}&lines=300`
+      );
+      logLines = res.lines;
+    } catch (err: any) {
+      app.notify(err?.message || 'Failed to read PM2 logs', 'error');
+    }
+  }
+
+  function fmtUptimeMs(ms: number): string {
+    const s = Math.floor(ms / 1000);
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h}h`;
+    return `${Math.floor(h / 24)}d`;
+  }
+
+  let filteredLogs = $derived(
+    logFilter.trim()
+      ? logLines.filter((l) => l.toLowerCase().includes(logFilter.trim().toLowerCase()))
+      : logLines
+  );
+
+  onMount(loadProcs);
+</script>
+
+<div class="space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h2 class="text-xl font-semibold tracking-tight">PM2 Process Manager</h2>
+      <p class="text-xs text-fg-muted mt-0.5">Manage Node.js processes, zero-downtime reloads, and live timestamped stdout/stderr logs</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <button type="button" onclick={() => act('all', 'save')} class="px-3 h-9 rounded-sm border bg-surface-low hover:bg-surface-high text-xs font-medium">
+        Save List (pm2 save)
+      </button>
+      <button type="button" onclick={() => (addModal = true)} class="inline-flex items-center gap-1.5 px-3 h-9 rounded-sm bg-primary-container text-white text-xs font-medium hover:opacity-90">
+        <Icon name="plus" size={15} /> Add Process
+      </button>
+    </div>
+  </div>
+
+  <div class="rounded border bg-surface-lowest overflow-x-auto">
+    <table class="w-full text-left text-xs">
+      <thead class="bg-surface-low border-b text-fg-muted">
+        <tr>
+          <th class="px-3 py-2.5 font-medium">ID</th>
+          <th class="px-3 py-2.5 font-medium">App Name</th>
+          <th class="px-3 py-2.5 font-medium">Status</th>
+          <th class="px-3 py-2.5 font-medium">CPU</th>
+          <th class="px-3 py-2.5 font-medium">RAM</th>
+          <th class="px-3 py-2.5 font-medium">Uptime</th>
+          <th class="px-3 py-2.5 font-medium">Restarts</th>
+          <th class="px-3 py-2.5 font-medium">Mode / Port</th>
+          <th class="px-3 py-2.5 font-medium text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y">
+        {#if procs.length === 0}
+          <tr>
+            <td colspan="9" class="px-4 py-8 text-center text-fg-muted">No PM2 processes running.</td>
+          </tr>
+        {/if}
+        {#each procs as p}
+          <tr class="hover:bg-surface-low/60">
+            <td class="px-3 py-2.5 font-mono text-fg-muted">{p.pm_id}</td>
+            <td class="px-3 py-2.5">
+              <div class="font-semibold">{p.name}</div>
+              <div class="text-[11px] font-mono text-fg-muted truncate max-w-[200px]">{p.cwd}</div>
+            </td>
+            <td class="px-3 py-2.5">
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-medium {p.status === 'online' ? 'bg-success-container text-success-fg' : 'bg-danger-container text-danger-fg'}">
+                {p.status}
+              </span>
+            </td>
+            <td class="px-3 py-2.5 font-mono tabular-nums">{p.cpu.toFixed(1)}%</td>
+            <td class="px-3 py-2.5 font-mono tabular-nums">{formatBytes(p.memory_bytes)}</td>
+            <td class="px-3 py-2.5 font-mono tabular-nums">{fmtUptimeMs(p.uptime_ms)}</td>
+            <td class="px-3 py-2.5 font-mono tabular-nums">{p.restarts}</td>
+            <td class="px-3 py-2.5 font-mono">{p.mode}{p.port ? ` :${p.port}` : ''}</td>
+            <td class="px-3 py-2.5 text-right whitespace-nowrap space-x-1">
+              <button type="button" onclick={() => openLogs(p.name, 'stdout')} class="px-2 py-1 rounded-xs border bg-surface-low hover:bg-surface-high text-[11px]">Logs</button>
+              <button type="button" onclick={() => act(p.name, 'reload')} class="px-2 py-1 rounded-xs border bg-surface-low hover:bg-surface-high text-[11px]">Reload</button>
+              <button type="button" onclick={() => act(p.name, p.status === 'online' ? 'stop' : 'start')} class="px-2 py-1 rounded-xs border bg-surface-low hover:bg-surface-high text-[11px]">
+                {p.status === 'online' ? 'Stop' : 'Start'}
+              </button>
+              <button type="button" onclick={() => act(p.name, 'flush')} class="px-2 py-1 rounded-xs border bg-surface-low hover:bg-surface-high text-[11px]">Flush</button>
+              <button type="button" onclick={() => act(p.name, 'delete')} class="px-2 py-1 rounded-xs border text-danger-fg hover:bg-danger-container text-[11px]">Delete</button>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+
+  {#if activeLogProc}
+    <div class="rounded border bg-surface-lowest p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h3 class="text-sm font-semibold">Live Logs — {activeLogProc}</h3>
+          <button
+            type="button"
+            onclick={() => openLogs(activeLogProc!, 'stdout')}
+            class="px-2.5 py-1 rounded-xs text-xs font-medium {logStream === 'stdout' ? 'bg-primary-container text-white' : 'border bg-surface-low'}"
+          >
+            Stdout (Out)
+          </button>
+          <button
+            type="button"
+            onclick={() => openLogs(activeLogProc!, 'stderr')}
+            class="px-2.5 py-1 rounded-xs text-xs font-medium {logStream === 'stderr' ? 'bg-danger text-white' : 'border bg-surface-low'}"
+          >
+            Stderr (Error)
+          </button>
+        </div>
+        <div class="flex items-center gap-2">
+          <input bind:value={logFilter} placeholder="Filter keyword..." class="h-8 px-2.5 rounded-sm border bg-surface-low text-xs" />
+          <button type="button" onclick={() => openLogs(activeLogProc!, logStream)} class="px-2.5 h-8 rounded-sm border text-xs">Refresh</button>
+          <button type="button" onclick={() => (activeLogProc = null)} class="text-fg-muted hover:text-fg"><Icon name="close" size={16} /></button>
+        </div>
+      </div>
+      <pre class="h-64 overflow-auto rounded-sm border bg-[#050507] text-[#e4e4e7] p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{filteredLogs.length ? filteredLogs.join('\n') : 'No log lines.'}</pre>
+    </div>
+  {/if}
+</div>
+
+{#if addModal}
+  <div class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <form onsubmit={createProc} class="w-full max-w-md rounded border bg-surface-low p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-semibold">Add PM2 Process</h3>
+        <button type="button" onclick={() => (addModal = false)} class="text-fg-muted hover:text-fg"><Icon name="close" size={18} /></button>
+      </div>
+      <div>
+        <label class="block text-xs text-fg-muted mb-1">Process Name</label>
+        <input bind:value={newName} required placeholder="api-server" class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm" />
+      </div>
+      <div>
+        <label class="block text-xs text-fg-muted mb-1">Working Directory</label>
+        <input bind:value={newCwd} required class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+      </div>
+      <div>
+        <label class="block text-xs text-fg-muted mb-1">Entry Script / Command</label>
+        <input bind:value={newScript} required class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs text-fg-muted mb-1">Instances</label>
+          <input type="number" min="1" max="32" bind:value={newInstances} class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+        </div>
+        <div>
+          <label class="block text-xs text-fg-muted mb-1">PORT Env (checked)</label>
+          <input type="number" min="1" max="65535" bind:value={newPort} class="w-full h-9 px-3 rounded-sm border bg-surface-lowest text-sm font-mono" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button type="button" onclick={() => (addModal = false)} class="px-3 h-9 rounded-sm border text-xs">Cancel</button>
+        <button type="submit" class="px-4 h-9 rounded-sm bg-primary-container text-white text-xs font-medium">Start Process</button>
+      </div>
+    </form>
+  </div>
+{/if}
